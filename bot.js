@@ -1,6 +1,7 @@
 // Türkiye Pati Canlar — 7/24 WhatsApp otomatik cevap botu (bulutta çalışır, Mac gerekmez)
 // Bağlantı: Baileys (bağlı cihaz). Oturum + durum: Cloudflare Worker (pati-canlar-wa) → D1.
-// Yapay zeka YOK: sadece onaylı sabit metinler gönderilir (IBAN, dekont teşekkürü, adres).
+// Her mesajı Workers AI (Llama 3.3) okuyup cevaplar. IBAN ve dekont teşekkürü onaylı SABİT metinle gider (AI IBAN yazmaz).
+// Yetkili telefondan elle yazınca o sohbette AI 12 saat susar.
 import http from "node:http";
 import makeWASocket, { Browsers, BufferJSON, DisconnectReason, initAuthCreds, proto } from "@whiskeysockets/baileys";
 import pino from "pino";
@@ -9,7 +10,7 @@ import QRCode from "qrcode";
 const WORKER = process.env.WORKER_URL || "https://pati-canlar-wa.pasamyedek10.workers.dev";
 const KEY = process.env.BOT_KEY;
 const PORT = Number(process.env.PORT || 3000);
-const MERGE_MS = 6000;            // arka arkaya gelen mesajları birleştir
+const MERGE_MS = 8000;            // arka arkaya gelen mesajları birleştir
 const MAX_AGE_S = 6 * 3600;       // bundan eski mesajlara cevap verme
 const H = 3600e3;
 if (!KEY) { console.error("BOT_KEY yok"); process.exit(1); }
@@ -151,23 +152,57 @@ const isMedia = (i) => !!(i.imageMessage || i.documentMessage);
 const skipJid = (jid) => !jid || jid.endsWith("@g.us") || jid.endsWith("@broadcast") || jid.endsWith("@newsletter") || jid === "status@broadcast";
 const num = (jid) => String(jid || "").split("@")[0].split(":")[0];
 
+// Meta'nın kendi otomasyon metinleri (karşılama / SSS) → insan cevabı sayılmaz
+const OTOMATIK = /bize ulaştığınız için gönülden teşekkür|Desteğiniz için gönülden teşekkür ederiz 💛🐾 Bir paket mama|Bağışlarınızın tamamı|Haber verdiğiniz için teşekkür ederiz|Aramıza katılmak istemeniz/;
+const SELAM = /^(merhaba|merhabalar|mrb|slm|selam|selamlar|selamün aleyküm|selamun aleykum|iyi akşamlar|iyi günler|günaydın|hayırlı akşamlar|hello|hi|hey)[\s!.,🙏🐾❤️😊]*$/i;
+const ACIL = /yaralı|yarali|kırık|kirik|kanıyor|kaniyor|ezildi|araba çarp|çarpmış|cok hasta|çok hasta|ölmek üzere|nefes alam|zehirlen|acil/i;
+const HIST_MAX = 16;
+
+function addHist(jid, role, content) {
+  const h = (st(jid).h || []).concat([{ role, content: String(content).slice(0, 1200) }]).slice(-HIST_MAX);
+  setSt(jid, { h });
+}
+
+function describe(i) {
+  const t = textOf(i);
+  if (i.imageMessage) return `[fotoğraf gönderdi]${t ? " " + t : ""}`;
+  if (i.videoMessage) return `[video gönderdi]${t ? " " + t : ""}`;
+  if (i.documentMessage) return `[belge gönderdi: ${i.documentMessage.fileName || ""}]${t ? " " + t : ""}`;
+  if (i.audioMessage) return "[sesli mesaj gönderdi — dinleyemiyoruz]";
+  if (i.locationMessage || i.liveLocationMessage) {
+    const l = i.locationMessage || i.liveLocationMessage;
+    return `[konum gönderdi: ${l.degreesLatitude},${l.degreesLongitude} ${l.name || ""} ${l.address || ""}]`;
+  }
+  if (i.contactMessage) return `[kişi kartı gönderdi]`;
+  if (i.stickerMessage) return "[çıkartma gönderdi]";
+  return t || null;
+}
+
 function onMessage(m) {
   const jid = m.key.remoteJid;
   if (skipJid(jid)) return;
   const i = inner(m);
-  const text = textOf(i);
+  const text = describe(i);
+  if (text == null) return;
   if (m.key.fromMe) {
-    // Bizim taraftan (telefon, Meta otomasyonu veya bot) IBAN gittiyse tekrar gönderme
+    if (botSent.has(m.key.id)) return;                     // botun kendi mesajı (zaten geçmişte)
     if (/TR76 0006 7010/.test(text)) setSt(jid, { iban: Date.now() });
-    if (/Dekontunuz bize ulaştı|kayda alındı/.test(text)) setSt(jid, { dekont: Date.now() });
-    if (/Orta İmrahor/.test(text)) setSt(jid, { adres: Date.now() });
+    addHist(jid, "assistant", text);
+    // Telefondan elle yazıldı → AI bu sohbette 12 saat sussun (Meta otomasyonu hariç)
+    if (!OTOMATIK.test(text)) {
+      setSt(jid, { pause: Date.now() + 12 * H });
+      if (buffers.has(jid)) { clearTimeout(buffers.get(jid).timer); buffers.delete(jid); }
+      olay(`elle cevap → ${num(jid).slice(0, -4)}**** 12 saat AI sessiz`);
+    } else setSt(jid, { oto: Date.now() });
     return;
   }
   const ts = Number(m.messageTimestamp || 0);
   if (ts && Date.now() / 1000 - ts > MAX_AGE_S) return;
   const b = buffers.get(jid) || { parts: [], media: false };
-  if (text) b.parts.push(text);
+  b.parts.push(text);
+  b.last = { key: m.key, messageTimestamp: m.messageTimestamp };
   if (isMedia(i)) b.media = true;
+  b.ad = m.pushName || b.ad || "";
   clearTimeout(b.timer);
   b.timer = setTimeout(() => answer(jid).catch((e) => console.error("answer", e.message)), MERGE_MS);
   buffers.set(jid, b);
@@ -176,10 +211,11 @@ function onMessage(m) {
 async function send(jid, text, etiket) {
   await sock.presenceSubscribe(jid).catch(() => {});
   await sock.sendPresenceUpdate("composing", jid).catch(() => {});
-  await new Promise((r) => setTimeout(r, 2500));
+  await new Promise((r) => setTimeout(r, Math.min(8000, 1500 + text.length * 20)));
   await sock.sendPresenceUpdate("paused", jid).catch(() => {});
   const sent = await sock.sendMessage(jid, { text });
   if (sent?.key?.id) { botSent.add(sent.key.id); setTimeout(() => botSent.delete(sent.key.id), 6 * H); }
+  addHist(jid, "assistant", text);
   olay(`${etiket} → ${num(jid).slice(0, -4)}****`);
   return sent;
 }
@@ -188,28 +224,51 @@ async function answer(jid) {
   const b = buffers.get(jid);
   if (!b) return;
   buffers.delete(jid);
+  const gelen = b.parts.join("\n");
+  addHist(jid, "user", gelen);
   const s = st(jid);
   const now = Date.now();
+  if (s.pause && now < s.pause) { await flush(); return; }   // yetkili ilgileniyor
   const ibanYakin = s.iban && now - s.iban < 72 * H;
-  let n = niyet(b.parts.join("\n"));
-  // IBAN gönderildikten sonra gelen fotoğraf/belge = dekont
-  if (b.media && ibanYakin) n = "dekont";
-  if (n === "dekont") {
-    if (!ibanYakin && !b.media) return;                    // IBAN gitmemişse "gönderdim" belirsiz → elle
-    if (s.dekont && now - s.dekont < 24 * H) return;
-    await send(jid, DEKONT_METNI, "dekont teşekkürü");
-    setSt(jid, { dekont: now });
-  } else if (n === "iban") {
-    if (s.iban && now - s.iban < 24 * H) return;           // son 24 saatte gönderildi
-    await new Promise((r) => setTimeout(r, 4000));         // Meta SSS cevabı önce gelirse yakala
-    if (st(jid).iban && Date.now() - st(jid).iban < 24 * H) return;
-    await send(jid, IBAN_METNI, "IBAN");
-    setSt(jid, { iban: Date.now() });
-  } else if (n === "adres") {
-    if (s.adres && now - s.adres < 24 * H) return;
-    await send(jid, ADRES_METNI, "adres");
-    setSt(jid, { adres: now });
+  const n = niyet(gelen);
+
+  // 1) Sadece selam + Meta karşılaması az önce gitti → bekle
+  if (SELAM.test(gelen.trim()) && s.oto && now - s.oto < 10 * 60e3) { await flush(); return; }
+
+  // 2) IBAN sonrası fotoğraf/belge ya da "gönderdim" → sabit dekont teşekkürü
+  if (ibanYakin && (b.media || n === "dekont")) {
+    if (!(s.dekont && now - s.dekont < 24 * H)) { await send(jid, DEKONT_METNI, "dekont teşekkürü"); setSt(jid, { dekont: now }); }
+    await flush(); return;
   }
+
+  // 3) Yapay zeka
+  let out = {};
+  try { out = await api("/wa/ai", { ad: b.ad || "", hist: st(jid).h || [] }); }
+  catch (e) { console.error("ai", e.message); }
+
+  const ibanIstek = out.iban || n === "iban";
+  const acik = /\biban\b|ıban|hesap/i.test(gelen);       // açıkça IBAN/hesap istedi → tekrar da ver
+  if (ibanIstek && (!(s.iban && now - s.iban < 24 * H) || (acik && !(s.iban && now - s.iban < 10 * 60e3)))) {
+    await new Promise((r) => setTimeout(r, 3000));          // Meta SSS IBAN'ı önce gelirse yakala
+    if (!(st(jid).iban && Date.now() - st(jid).iban < 60e3)) {
+      await send(jid, IBAN_METNI, "IBAN");
+      setSt(jid, { iban: Date.now() });
+    }
+  } else if (out.skip) {
+    // AI cevaba gerek görmedi
+  } else if (out.reply) {
+    await send(jid, out.reply, `AI (${out.kategori || "?"})`);
+  } else if (n === "adres") {
+    await send(jid, ADRES_METNI, "adres");
+  }
+
+  const acil = out.acil || ACIL.test(gelen);
+  if (acil) {
+    // Yetkili telefonda görsün diye sohbeti okunmadı işaretle
+    await sock.chatModify({ markRead: false, lastMessages: [b.last] }, jid).catch(() => {});
+    olay(`ACİL → ${num(jid).slice(0, -4)}****`);
+  }
+  api("/wa/log", { n: num(jid).slice(0, -4) + "****", gelen: gelen.slice(0, 300), kategori: out.kategori, iban: !!ibanIstek, acil, hata: out.hata || null }).catch(() => {});
   await flush();
 }
 
