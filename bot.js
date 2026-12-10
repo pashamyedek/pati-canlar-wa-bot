@@ -326,7 +326,7 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
       `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="15"><title>Pati Canlar WA</title>
 <body style="font:17px system-ui;text-align:center;padding:30px"><h2>🐾 Pati Canlar WhatsApp botu</h2><p>Durum: <b>${status}</b></p>${img}
-${lastQR ? "<p>WhatsApp Business (0533) → Ayarlar → Bağlı cihazlar → Cihaz bağla → bu kodu okut</p>" : ""}
+${lastQR ? "<p>WhatsApp Business (işletme numarası) → Ayarlar → Bağlı cihazlar → Cihaz bağla → bu kodu okut</p>" : ""}
 <h3>Son olaylar</h3><pre style="text-align:left;display:inline-block">${esc(son.join("\n"))}</pre></body>`);
     return;
   }
