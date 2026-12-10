@@ -52,7 +52,6 @@ function niyet(text) {
   if (!t) return null;
   if (/dekont|makbuz|gönderdim|gonderdim|yatırdım|yatirdim|havale ettim|eft yaptım|attım|attim|yaptım bağış|bağış yaptım|bagis yaptim|ödedim/.test(t)) return "dekont";
   if (/\biban\b|ıban|hesap (no|numara)|hesap bilgi|hesabınız|hesabiniz/.test(t)) return "iban";
-  if (/ba[gğ][iı][sş]/.test(t)) return "iban";
   if (/\d[\d.,]*\s*(tl|₺|lira|bin)\b/.test(t) || /^(tl|₺|\d[\d.,]{1,9}\s*(tl|₺)?)$/.test(t)) return "iban";
   if (/(yarım|\d+|bir|iki|üç|beş|on)\s*paket/.test(t)) return "iban";
   if (/yeriniz|neredesiniz|nerdesiniz|adresiniz|adres|konumunuz|ziyaret/.test(t)) return "adres";
@@ -242,25 +241,35 @@ async function answer(jid) {
     await flush(); return;
   }
 
-  // 3) Yapay zeka
+  // 3) Yapay zeka (her zaman cevap metni ister)
+  const ibanGitti = !!(s.iban && now - s.iban < 24 * H);
   let out = {};
-  try { out = await api("/wa/ai", { ad: b.ad || "", hist: st(jid).h || [] }); }
-  catch (e) { console.error("ai", e.message); }
+  try { out = await api("/wa/ai", { ad: b.ad || "", hist: st(jid).h || [], iban_gitti: ibanGitti }); }
+  catch (e) { console.error("ai", e.message); out = { hata: e.message }; }
 
   const ibanIstek = out.iban || n === "iban";
   const acik = /\biban\b|ıban|hesap/i.test(gelen);       // açıkça IBAN/hesap istedi → tekrar da ver
-  if (ibanIstek && (!(s.iban && now - s.iban < 24 * H) || (acik && !(s.iban && now - s.iban < 10 * 60e3)))) {
+  let gonderilen = "yok";
+  if (ibanIstek && (!ibanGitti || (acik && !(s.iban && now - s.iban < 10 * 60e3)))) {
     await new Promise((r) => setTimeout(r, 3000));          // Meta SSS IBAN'ı önce gelirse yakala
     if (!(st(jid).iban && Date.now() - st(jid).iban < 60e3)) {
       await send(jid, IBAN_METNI, "IBAN");
       setSt(jid, { iban: Date.now() });
+      gonderilen = "iban";
     }
-  } else if (out.skip) {
-    // AI cevaba gerek görmedi
-  } else if (out.reply) {
+  } else if (out.reply && !out.skip) {
     await send(jid, out.reply, `AI (${out.kategori || "?"})`);
+    gonderilen = "ai";
+  } else if (out.skip) {
+    gonderilen = "skip";
   } else if (n === "adres") {
-    await send(jid, ADRES_METNI, "adres");
+    await send(jid, ADRES_METNI, "adres"); gonderilen = "adres";
+  } else {
+    // AI boş/başarısız → kişi cevapsız kalmasın
+    const yedek = ibanGitti && ibanIstek
+      ? "Çok teşekkür ederiz 💛🐾 IBAN bilgimizi yukarıda paylaştık; açıklamaya \"Patili Can Dostlar Derneği - Mama bağışı\" yazmanız yeterli. Teyit için dekontu ya da isim soyisim ve tutarı buraya iletebilirsiniz. Küçük canlarımız için her şey önemli, çok sağ olun 🙏"
+      : "Mesajınız için çok teşekkür ederiz 💛🐾 Hemen ilgilenip size dönüş yapıyoruz 🙏";
+    await send(jid, yedek, "yedek"); gonderilen = "yedek";
   }
 
   const acil = out.acil || ACIL.test(gelen);
@@ -269,7 +278,7 @@ async function answer(jid) {
     await sock.chatModify({ markRead: false, lastMessages: [b.last] }, jid).catch(() => {});
     olay(`ACİL → ${num(jid).slice(0, -4)}****`);
   }
-  api("/wa/log", { n: num(jid).slice(0, -4) + "****", gelen: gelen.slice(0, 300), kategori: out.kategori, iban: !!ibanIstek, acil, hata: out.hata || null }).catch(() => {});
+  api("/wa/log", { n: num(jid).slice(0, -4) + "****", gelen: gelen.slice(0, 300), kategori: out.kategori, iban: !!ibanIstek, acil, gonderilen, hata: out.hata || null }).catch(() => {});
   await flush();
 }
 
