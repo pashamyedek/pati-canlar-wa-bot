@@ -156,7 +156,7 @@ const num = (jid) => String(jid || "").split("@")[0].split(":")[0];
 const OTOMATIK = /bize ulaştığınız için gönülden teşekkür|Desteğiniz için gönülden teşekkür ederiz 💛🐾 Bir paket mama|Bağışlarınızın tamamı|Haber verdiğiniz için teşekkür ederiz|Aramıza katılmak istemeniz/;
 const SELAM = /^(merhaba|merhabalar|mrb|slm|selam|selamlar|selamün aleyküm|selamun aleykum|iyi akşamlar|iyi günler|günaydın|hayırlı akşamlar|hello|hi|hey)[\s!.,🙏🐾❤️😊]*$/i;
 const ACIL = /yaralı|yarali|kırık|kirik|kanıyor|kaniyor|ezildi|araba çarp|çarpmış|cok hasta|çok hasta|ölmek üzere|nefes alam|zehirlen|acil/i;
-const HIST_MAX = 16;
+const HIST_MAX = 20;
 // Kişinin KENDİ hayatı tehlikede (intihar, kendine zarar, şiddet) → AI'sız sabit kriz cevabı + yetkiliye bildir
 const KRIZ = /intihar|kendimi (öldür|oldur|kes|as)|kendime zarar|ölmek istiyorum|olmek istiyorum|yaşamak istemiyorum|yasamak istemiyorum|(kollarımı|kolumu|bileklerimi|bileğimi) kest|canıma kıy|beni dövüyor|beni dovuyor|bana şiddet|tecavüz|beni öldürecek/i;
 const KRIZ_METNI = "Yazdıklarınızı okuduk ve sizin için gerçekten çok endişelendik 💛 Hayatınız çok değerli ve yalnız değilsiniz.\n\n🚑 Lütfen HEMEN *112*'yi arayın. Kanama varsa yaraya temiz bir bezle bastırın ve yanınızdaki birinden yardım isteyin.\n👮 Şiddet görüyorsanız *155* Polis'i, destek için *183* Sosyal Destek Hattı'nı arayabilirsiniz.\n\nEkibimizden biri de size buradan yazacak 🙏";
