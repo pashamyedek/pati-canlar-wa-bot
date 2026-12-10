@@ -157,6 +157,13 @@ const OTOMATIK = /bize ulaştığınız için gönülden teşekkür|Desteğiniz 
 const SELAM = /^(merhaba|merhabalar|mrb|slm|selam|selamlar|selamün aleyküm|selamun aleykum|iyi akşamlar|iyi günler|günaydın|hayırlı akşamlar|hello|hi|hey)[\s!.,🙏🐾❤️😊]*$/i;
 const ACIL = /yaralı|yarali|kırık|kirik|kanıyor|kaniyor|ezildi|araba çarp|çarpmış|cok hasta|çok hasta|ölmek üzere|nefes alam|zehirlen|acil/i;
 const HIST_MAX = 16;
+// Kişinin KENDİ hayatı tehlikede (intihar, kendine zarar, şiddet) → AI'sız sabit kriz cevabı + yetkiliye bildir
+const KRIZ = /intihar|kendimi (öldür|oldur|kes|as)|kendime zarar|ölmek istiyorum|olmek istiyorum|yaşamak istemiyorum|yasamak istemiyorum|(kollarımı|kolumu|bileklerimi|bileğimi) kest|canıma kıy|beni dövüyor|beni dovuyor|bana şiddet|tecavüz|beni öldürecek/i;
+const KRIZ_METNI = "Yazdıklarınızı okuduk ve sizin için gerçekten çok endişelendik 💛 Hayatınız çok değerli ve yalnız değilsiniz.\n\n🚑 Lütfen HEMEN *112*'yi arayın. Kanama varsa yaraya temiz bir bezle bastırın ve yanınızdaki birinden yardım isteyin.\n👮 Şiddet görüyorsanız *155* Polis'i, destek için *183* Sosyal Destek Hattı'nı arayabilirsiniz.\n\nEkibimizden biri de size buradan yazacak 🙏";
+// Reklamın hazır mesajları → AI'ya gerek yok (kota tasarrufu)
+const MIN_SORU = /minimum miktar|en az ne kadar|alt (sınır|limit)|minimum (tutar|bağış)/i;
+const BILGI_SORU = /^merhaba!? bunun hakkında daha fa?zl?a bilgi alabilir miyim\??$/i;
+const MIN_METNI = "Merhaba, ilginiz için gönülden teşekkür ederiz 💛🐾\n\nHiçbir alt sınırımız yok; dilediğiniz tutarda destek olabilirsiniz. Küçücük bir bağış bile bir canın bu gece tok uyuması demek 🐶🐱\n\nKarar verdiğiniz tutarı ya da \"IBAN\" yazmanız yeterli, bilgilerimizi hemen iletelim 🙏";
 
 function addHist(jid, role, content) {
   const h = (st(jid).h || []).concat([{ role, content: String(content).slice(0, 1200) }]).slice(-HIST_MAX);
@@ -234,6 +241,23 @@ async function answer(jid) {
   const ibanYakin = s.iban && now - s.iban < 72 * H;
   const n = niyet(gelen);
 
+  // 0) Kriz: kişinin kendi hayatı tehlikede → sabit güvenlik mesajı, AI 12 saat susar, sohbet okunmadı
+  if (KRIZ.test(gelen)) {
+    if (!(s.kriz && now - s.kriz < 10 * 60e3)) await send(jid, KRIZ_METNI, "KRİZ");
+    setSt(jid, { kriz: now, acil: now, pause: now + 12 * H, sonKat: "kriz" });
+    await sock.chatModify({ markRead: false, lastMessages: [b.last] }, jid).catch(() => {});
+    olay(`🚨 KRİZ → ${num(jid).slice(0, -4)}**** (telefondan HEMEN bakın)`);
+    api("/wa/log", { n: num(jid).slice(0, -4) + "****", gelen: gelen.slice(0, 300), kategori: "kriz", acil: true, gonderilen: "kriz" }).catch(() => {});
+    await flush(); return;
+  }
+
+  // 0b) Reklamın hazır soruları → sabit cevap
+  if ((MIN_SORU.test(gelen) || BILGI_SORU.test(gelen.trim())) && gelen.length < 160 && !(s.min && now - s.min < 24 * H)) {
+    await send(jid, MIN_METNI, "minimum/bilgi"); setSt(jid, { min: now, sonKat: "bilgi" });
+    api("/wa/log", { n: num(jid).slice(0, -4) + "****", gelen: gelen.slice(0, 300), kategori: "bilgi", gonderilen: "sabit" }).catch(() => {});
+    await flush(); return;
+  }
+
   // 1) Sadece selam + Meta karşılaması az önce gitti → bekle
   if (SELAM.test(gelen.trim()) && s.oto && now - s.oto < 10 * 60e3) { await flush(); return; }
 
@@ -271,7 +295,10 @@ async function answer(jid) {
     const yedek = ibanGitti && ibanIstek
       ? "Çok teşekkür ederiz 💛🐾 IBAN bilgimizi yukarıda paylaştık; açıklamaya \"Patili Can Dostlar Derneği - Mama bağışı\" yazmanız yeterli. Teyit için dekontu ya da isim soyisim ve tutarı buraya iletebilirsiniz. Küçük canlarımız için her şey önemli, çok sağ olun 🙏"
       : "Mesajınız için çok teşekkür ederiz 💛🐾 Hemen ilgilenip size dönüş yapıyoruz 🙏";
-    await send(jid, yedek, "yedek"); gonderilen = "yedek";
+    if (!(s.yedek && now - s.yedek < 30 * 60e3)) { await send(jid, yedek, "yedek"); setSt(jid, { yedek: now }); }
+    gonderilen = "yedek";
+    // AI cevap veremedi → yetkili telefondan görsün
+    await sock.chatModify({ markRead: false, lastMessages: [b.last] }, jid).catch(() => {});
   }
 
   const acil = out.acil || ACIL.test(gelen);
