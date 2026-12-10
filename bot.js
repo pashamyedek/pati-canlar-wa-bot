@@ -250,7 +250,7 @@ async function answer(jid) {
   const ibanIstek = out.iban || n === "iban";
   const acik = /\biban\b|ıban|hesap/i.test(gelen);       // açıkça IBAN/hesap istedi → tekrar da ver
   let gonderilen = "yok";
-  if (ibanIstek && (!ibanGitti || (acik && !(s.iban && now - s.iban < 10 * 60e3)))) {
+  if (ibanIstek && (!ibanGitti || ((acik || n === "iban") && !(s.iban && now - s.iban < 10 * 60e3)))) {
     await new Promise((r) => setTimeout(r, 3000));          // Meta SSS IBAN'ı önce gelirse yakala
     if (!(st(jid).iban && Date.now() - st(jid).iban < 60e3)) {
       await send(jid, IBAN_METNI, "IBAN");
