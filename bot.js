@@ -193,11 +193,12 @@ function onMessage(m) {
       setSt(jid, { pause: Date.now() + 12 * H });
       if (buffers.has(jid)) { clearTimeout(buffers.get(jid).timer); buffers.delete(jid); }
       olay(`elle cevap → ${num(jid).slice(0, -4)}**** 12 saat AI sessiz`);
-    } else setSt(jid, { oto: Date.now() });
+    } else setSt(jid, { jid, oto: Date.now(), sonBiz: Date.now() });
     return;
   }
   const ts = Number(m.messageTimestamp || 0);
   if (ts && Date.now() / 1000 - ts > MAX_AGE_S) return;
+  setSt(jid, { jid, sonOnlar: Date.now(), sonOnlarMetin: text.slice(0, 200) });
   const b = buffers.get(jid) || { parts: [], media: false };
   b.parts.push(text);
   b.last = { key: m.key, messageTimestamp: m.messageTimestamp };
@@ -216,6 +217,7 @@ async function send(jid, text, etiket) {
   const sent = await sock.sendMessage(jid, { text });
   if (sent?.key?.id) { botSent.add(sent.key.id); setTimeout(() => botSent.delete(sent.key.id), 6 * H); }
   addHist(jid, "assistant", text);
+  if (etiket !== "hatırlatma") setSt(jid, { jid, sonBiz: Date.now() });
   olay(`${etiket} → ${num(jid).slice(0, -4)}****`);
   return sent;
 }
@@ -273,6 +275,7 @@ async function answer(jid) {
   }
 
   const acil = out.acil || ACIL.test(gelen);
+  setSt(jid, { sonKat: out.kategori || "", ...(out.kategori === "dekont" ? { dekont: Date.now() } : {}), ...(acil ? { acil: Date.now() } : {}) });
   if (acil) {
     // Yetkili telefonda görsün diye sohbeti okunmadı işaretle
     await sock.chatModify({ markRead: false, lastMessages: [b.last] }, jid).catch(() => {});
@@ -315,6 +318,39 @@ async function connect() {
     }
   });
 }
+
+// ---------- Hatırlatma: 1 saat cevap gelmezse tatlı bir dönüş ----------
+const HATIR_IBAN = "Merhaba, tekrar biz 🐾 Bir süredir sizden haber alamadık, umarız her şey yolundadır 💛\n\nIBAN bilgimizi yukarıda paylaşmıştık; bağışınızı yaptıysanız dekontu ya da isim soyisim ve tutarı buraya iletmeniz yeterli 🧾\n\nAklınıza takılan bir şey olursa hep buradayız. Canlarımız adına gönülden teşekkür ederiz 🙏";
+const HATIR_GENEL = "Merhaba, tekrar biz 🐾 Sizden bir süredir geri dönüş alamadık, umarız her şey yolundadır 💛\n\nMinik dostlarımız için destek olmak isterseniz tutarı ya da \"IBAN\" yazmanız yeterli; sormak istediğiniz bir şey varsa da seve seve yardımcı oluruz 🐶🐱\n\nGüzel kalbiniz için şimdiden teşekkür ederiz 🙏";
+const VEDA = /teşekkür|tesekkur|sağ ?ol|sag ?ol|eyvallah|iyi günler|iyi akşamlar|iyi geceler|görüşürüz|hayırlı|kolay gelsin|rica ederim/i;
+const trSaat = () => Number(new Date().toLocaleString("en-US", { timeZone: "Europe/Istanbul", hour: "numeric", hour12: false })) % 24;
+async function hatirlat() {
+  if (status !== "bağlı ✅" || !sock) return;
+  const saat = trSaat();
+  if (saat < 9 || saat >= 22) return;                       // gece rahatsız etme
+  const now = Date.now();
+  for (const k of [...store.keys()]) {
+    if (!k.startsWith("st-")) continue;
+    const s = get(k) || {};
+    if (!s.jid || !s.sonBiz) continue;
+    if ((s.sonOnlar || 0) > s.sonBiz) continue;              // son söz onlarda → bot zaten cevaplıyor
+    if (now - s.sonBiz < H || now - s.sonBiz > 20 * H) continue;
+    if (s.hatir && s.hatir > s.sonBiz) continue;             // bu sessizlik için zaten hatırlattık
+    if (s.pause && now < s.pause) continue;                  // yetkili ilgileniyor
+    if (s.iban && s.dekont && s.dekont >= s.iban) continue;  // bağış tamamlandı (dekont/teyit geldi)
+    if (["dekont", "kapanis", "sikayet", "ihbar"].includes(s.sonKat)) continue; // kapandı ya da yetkili konusu
+    if (s.acil && now - s.acil < 24 * H) continue;
+    if (s.sonOnlarMetin && VEDA.test(s.sonOnlarMetin) && !s.iban) continue; // vedalaştı
+    if (buffers.has(s.jid)) continue;
+    setSt(s.jid, { hatir: now });
+    const ibanBekliyor = s.iban && !(s.dekont && s.dekont >= s.iban);
+    try { await send(s.jid, ibanBekliyor ? HATIR_IBAN : HATIR_GENEL, "hatırlatma"); }
+    catch (e) { console.error("hatırlatma", e.message); }
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  await flush().catch(() => {});
+}
+setInterval(() => hatirlat().catch((e) => console.error("hatirlat", e.message)), 5 * 60e3);
 
 // ---------- Web (sağlık + QR + panel) ----------
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
