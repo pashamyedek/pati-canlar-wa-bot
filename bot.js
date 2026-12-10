@@ -26,7 +26,9 @@ Banka: Yapı Kredi
 
 📝 Açıklamaya lütfen "Patili Can Dostlar Derneği - Mama bağışı" yazın.
 
-Dekontunuzu bu sohbete iletirseniz bağışınızı kayda alıp size dönüş yaparız. Küçük canlarımız için her şey önemli, çok sağ olun 🙏`;
+🧾 Teyit için dekontu bu sohbete iletmeniz gerekiyor; dilerseniz isim soyisim ve gönderdiğiniz tutarı yazmanız da yeterlidir.
+
+Küçük canlarımız için her şey önemli, çok sağ olun 🙏`;
 
 const DEKONT_METNI = `Dekontunuz bize ulaştı, gönülden teşekkür ederiz 💛🐾
 
@@ -53,7 +55,6 @@ function niyet(text) {
   if (/ba[gğ][iı][sş]/.test(t)) return "iban";
   if (/\d[\d.,]*\s*(tl|₺|lira|bin)\b/.test(t) || /^(tl|₺|\d[\d.,]{1,9}\s*(tl|₺)?)$/.test(t)) return "iban";
   if (/(yarım|\d+|bir|iki|üç|beş|on)\s*paket/.test(t)) return "iban";
-  if (/destek ol|yardım etmek ist|yardım edeyim|katkı|mama al|mama gönder|para gönder|para at/.test(t)) return "iban";
   if (/yeriniz|neredesiniz|nerdesiniz|adresiniz|adres|konumunuz|ziyaret/.test(t)) return "adres";
   return null;
 }
