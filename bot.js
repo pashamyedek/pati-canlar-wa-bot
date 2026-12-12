@@ -267,6 +267,14 @@ async function answer(jid) {
     await flush(); return;
   }
 
+  // 2b) Adres/konum soruyor → HİÇ cevap verme (kullanıcı isteği 12 Ara 2026), yetkili görsün diye okunmadı
+  if (n === "adres") {
+    await sock.chatModify({ markRead: false, lastMessages: [b.last] }, jid).catch(() => {});
+    olay(`adres sorusu (cevapsız) → ${num(jid).slice(0, -4)}****`);
+    api("/wa/log", { n: num(jid).slice(0, -4) + "****", gelen: gelen.slice(0, 300), kategori: "adres", gonderilen: "yok" }).catch(() => {});
+    await flush(); return;
+  }
+
   // 3) Yapay zeka (her zaman cevap metni ister)
   const ibanGitti = !!(s.iban && now - s.iban < 24 * H);
   let out = {};
@@ -288,8 +296,6 @@ async function answer(jid) {
     gonderilen = "ai";
   } else if (out.skip) {
     gonderilen = "skip";
-  } else if (n === "adres") {
-    await send(jid, ADRES_METNI, "adres"); gonderilen = "adres";
   } else {
     // AI boş/başarısız → kişi cevapsız kalmasın
     const yedek = ibanGitti && ibanIstek
